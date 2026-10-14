@@ -18,6 +18,7 @@ import { useRouter } from "expo-router";
 import { EVENTS, EventItem } from "../../data/events";
 import { VENUES } from "../../data/venues";
 import { loadPersona, PersonaProfile, DEFAULT_PERSONA } from "../../lib/personaStore";
+import { fetchEvents } from "../../lib/store";
 
 type TimeChip = "tonight" | "tomorrow" | "weekend" | "week" | "all";
 
@@ -269,6 +270,18 @@ export default function EventsScreen() {
     })();
   }, []);
 
+  // Events come from Firestore when configured, else the bundled data.
+  const [events, setEvents] = useState<EventItem[]>(EVENTS);
+  useEffect(() => {
+    let alive = true;
+    fetchEvents().then((rows) => {
+      if (alive) setEvents(rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   useEffect(() => {
     const anim = Animated.loop(
       Animated.sequence([
@@ -285,16 +298,16 @@ export default function EventsScreen() {
   const glowOpacity = drift.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0.18] });
 
   const spotlight = useMemo(() => {
-    return EVENTS.filter((e) => e.category === "spotlight")
+    return events.filter((e) => e.category === "spotlight")
       .filter((e) => inTimeWindow(e, "week"))
       .slice(0, 10);
-  }, []);
+  }, [events]);
 
   const tailored = useMemo(() => {
-    return EVENTS.filter((e) => inTimeWindow(e, "week"))
+    return events.filter((e) => inTimeWindow(e, "week"))
       .filter((e) => matchesPersona(e, persona))
       .slice(0, 10);
-  }, [persona]);
+  }, [persona, events]);
 
   const topVenues = useMemo(() => {
     const names =
@@ -305,7 +318,7 @@ export default function EventsScreen() {
   }, []);
 
   const allEvents = useMemo(() => {
-    const base = EVENTS.filter((e) => inTimeWindow(e, timeChip)).filter((e) => matchesSearch(e, query));
+    const base = events.filter((e) => inTimeWindow(e, timeChip)).filter((e) => matchesSearch(e, query));
 
     const personaFiltered = personalizedOn ? base.filter((e) => matchesPersona(e, persona)) : base;
 
@@ -314,7 +327,7 @@ export default function EventsScreen() {
       const db = parseISO(b.startISO)?.getTime() ?? Number.MAX_SAFE_INTEGER;
       return da - db;
     });
-  }, [persona, personalizedOn, query, timeChip]);
+  }, [persona, personalizedOn, query, timeChip, events]);
 
   const headerSubtitle = useMemo(() => {
     const city = "Kansas City";

@@ -16,12 +16,15 @@ import {
   DEFAULT_PERSONA,
   type PersonaProfile,
 } from "../lib/personaStore";
+import { useAuth } from "../lib/auth";
+import { syncPersona } from "../lib/store";
 
 type Audience = "singles" | "couples" | "parents";
 type Vibe = "fun" | "relaxed" | "adventurous" | "spicy" | "sporty";
 
 export default function PersonaBuilderScreen() {
   const router = useRouter();
+  const { user } = useAuth();
 
   const audiences: { key: Audience; label: string; icon: any }[] = useMemo(
     () => [
@@ -47,6 +50,12 @@ export default function PersonaBuilderScreen() {
 
   async function onSave() {
     await savePersona(persona);
+    // Mirror to the signed-in user's Firestore profile (local copy stays).
+    if (user) {
+      try {
+        await syncPersona(user.uid, persona);
+      } catch {}
+    }
     router.back();
   }
 

@@ -1,5 +1,5 @@
 // app/(tabs)/personal.tsx
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -14,7 +14,20 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
+import QRCode from "react-native-qrcode-svg";
+
+import { useAuth } from "../../lib/auth";
+import {
+  generateQrToken,
+  getFavorites,
+  getRedemptionHistory,
+  redeemCode,
+  tierFor,
+  TIER_VIP_AT,
+  type FavoriteItem,
+  type RedemptionHistoryItem,
+} from "../../lib/store";
 
 const { width: SCREEN_W } = Dimensions.get("window");
 
@@ -22,14 +35,10 @@ type FavoriteVenue = { id: string; name: string; neighborhood?: string; badge?: 
 type FavoriteEvent = { id: string; title: string; venue: string; when: string; badge?: string };
 type Adventure = { id: string; title: string; subtitle: string; dateLabel: string };
 
-function fakeQrCodeValue() {
-  const token = Math.random().toString(36).slice(2, 10).toUpperCase();
-  return `OUTNABOUT-${token}`;
-}
-
 export default function PersonalScreen() {
   const router = useRouter();
   const scrollRef = useRef<ScrollView>(null);
+  const { user, profile, signOut, refreshProfile } = useAuth();
 
   // ✅ Top search + pills
   const [searchText, setSearchText] = useState("");
@@ -47,42 +56,89 @@ export default function PersonalScreen() {
   const [adventuresOpen, setAdventuresOpen] = useState(true);
   const [qrOpen, setQrOpen] = useState(true);
 
-  // rewards demo values
-  const points = 420;
-  const nextTierAt = 600;
+  // Rewards — real points from the signed-in profile (0 for guests).
+  const points = profile?.points ?? 0;
+  const nextTierAt = TIER_VIP_AT;
   const progress = Math.min(1, points / nextTierAt);
+  const tier = tierFor(points);
 
-  // QR demo values
-  const [generatedCode, setGeneratedCode] = useState<string>(fakeQrCodeValue());
+  // QR — verifiable Firestore token (generated on demand).
+  const [generatedCode, setGeneratedCode] = useState<string>("");
+  const [qrValue, setQrValue] = useState<string>("");
+  const [qrBusy, setQrBusy] = useState(false);
   const [redeemInput, setRedeemInput] = useState<string>("");
 
+  // Favorites + redemption history (Firestore when signed in, local otherwise).
+  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
+  const [history, setHistory] = useState<RedemptionHistoryItem[]>([]);
+
+  const loadBackend = useCallback(async () => {
+    try {
+      const [favs, hist] = await Promise.all([
+        getFavorites(user?.uid ?? null),
+        user ? getRedemptionHistory(user.uid) : Promise.resolve([]),
+      ]);
+      setFavorites(favs);
+      setHistory(hist);
+    } catch {
+      // Keep previous data on error.
+    }
+  }, [user?.uid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadBackend();
+    }, [loadBackend])
+  );
+
   const favoriteVenues: FavoriteVenue[] = useMemo(
-    () => [
-      { id: "v1", name: "Green Lady Lounge", neighborhood: "Crossroads", badge: "Jazz" },
-      { id: "v2", name: "Chicken N Pickle", neighborhood: "North KC", badge: "Sporty" },
-      { id: "v3", name: "The Midland", neighborhood: "Downtown", badge: "Live" },
-      { id: "v4", name: "Union Station", neighborhood: "Crown Center", badge: "Classic" },
-    ],
-    []
+    () =>
+      favorites
+        .filter((f) => f.kind === "venue")
+        .map((f) => ({
+          id: f.id,
+          name: f.title,
+          neighborhood: f.subtitle,
+          badge: f.badge,
+        })),
+    [favorites]
   );
 
   const favoriteEvents: FavoriteEvent[] = useMemo(
-    () => [
-      { id: "e1", title: "Late Night Jazz + Cocktails", venue: "Green Lady Lounge", when: "Tonight • 9:30 PM", badge: "Featured" },
-      { id: "e2", title: "Skyline Dinner Walk", venue: "Crossroads", when: "Fri • 7:00 PM", badge: "Spotlight" },
-      { id: "e3", title: "Family Pickleball Night", venue: "Chicken N Pickle", when: "Sat • 6:30 PM", badge: "Top" },
-      { id: "e4", title: "Museum Date: After Hours", venue: "Nelson-Atkins", when: "Sun • 5:00 PM", badge: "Relaxed" },
-    ],
-    []
+    () =>
+      favorites
+        .filter((f) => f.kind === "event")
+        .map((f) => ({
+          id: f.id,
+          title: f.title,
+          venue: f.subtitle,
+          when: f.when ?? "",
+          badge: f.badge,
+        })),
+    [favorites]
   );
 
-  const recentAdventures: Adventure[] = useMemo(
+  // Signed-in users see real redemption history; guests see demo examples.
+  const demoAdventures: Adventure[] = useMemo(
     () => [
       { id: "a1", title: "Jazz + Dessert Hop", subtitle: "Green Lady → Betty Rae’s", dateLabel: "Last weekend" },
       { id: "a2", title: "Downtown Lights", subtitle: "Union Station + Streetcar", dateLabel: "2 weeks ago" },
       { id: "a3", title: "Family Fun Run", subtitle: "Park + Hot Cocoa", dateLabel: "3 weeks ago" },
     ],
     []
+  );
+
+  const recentAdventures: Adventure[] = useMemo(
+    () =>
+      user
+        ? history.map((h) => ({
+            id: h.token,
+            title: h.experienceId || "Redeemed offer",
+            subtitle: `+${h.pointsAwarded} pts`,
+            dateLabel: new Date(h.redeemedAt).toLocaleDateString(),
+          }))
+        : demoAdventures,
+    [user, history, demoAdventures]
   );
 
   // ✅ Search filtering (no UI changes, only filters data)
@@ -112,15 +168,56 @@ export default function PersonalScreen() {
     });
   }, [recentAdventures, q]);
 
-  function onGenerateQr() {
-    setGeneratedCode(fakeQrCodeValue());
+  async function onGenerateQr() {
+    if (!user) {
+      Alert.alert("Sign in required", "Sign in to generate a verifiable QR token.", [
+        { text: "Sign in", onPress: () => router.push("/(auth)/login") },
+        { text: "Cancel", style: "cancel" },
+      ]);
+      return;
+    }
+    if (qrBusy) return;
+    setQrBusy(true);
+    try {
+      const { token, qrValue: value } = await generateQrToken("bownd-reward");
+      setGeneratedCode(token);
+      setQrValue(value);
+    } catch (e: any) {
+      Alert.alert("Could not generate code", e?.message ?? "Try again.");
+    } finally {
+      setQrBusy(false);
+    }
   }
 
-  function onRedeem() {
+  async function onRedeem() {
     const val = redeemInput.trim();
     if (!val) return;
-    Alert.alert("Redeemed!", `Code: ${val}`);
-    setRedeemInput("");
+    try {
+      const res = await redeemCode(val, user?.uid ?? null);
+      if (res.ok) {
+        Alert.alert(
+          "Redeemed!",
+          res.pointsAwarded > 0
+            ? `+${res.pointsAwarded} points added to your account.`
+            : "Code validated. Sign in to earn points on redemptions."
+        );
+        setRedeemInput("");
+        await loadBackend();
+        await refreshProfile();
+      } else {
+        const msg =
+          res.reason === "ALREADY_REDEEMED"
+            ? "This code was already redeemed."
+            : res.reason === "EXPIRED"
+              ? "This code has expired."
+              : res.reason === "BACKEND_UNCONFIGURED"
+                ? "Backend is not configured yet."
+                : "Code not found. Check the code and try again.";
+        Alert.alert("Could not redeem", msg);
+      }
+    } catch {
+      Alert.alert("Could not redeem", "Something went wrong. Try again.");
+    }
   }
 
   function onOpenScanner() {
@@ -202,6 +299,19 @@ export default function PersonalScreen() {
 
             <Text style={styles.heroBigStat}>{points} pts</Text>
             <Text style={styles.heroSmallStat}>Next tier at {nextTierAt}</Text>
+            {user ? (
+              <Pressable onPress={() => signOut()} style={{ marginTop: 8, padding: 6 }}>
+                <Text style={{ color: "rgba(255,255,255,0.9)", fontWeight: "800", fontSize: 12 }}>
+                  Sign out
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable onPress={() => router.push("/(auth)/login")} style={{ marginTop: 8, padding: 6 }}>
+                <Text style={{ color: "rgba(255,255,255,0.9)", fontWeight: "800", fontSize: 12 }}>
+                  Sign in to save rewards →
+                </Text>
+              </Pressable>
+            )}
           </View>
         </SafeAreaView>
       </LinearGradient>
@@ -263,13 +373,23 @@ export default function PersonalScreen() {
 
                 <View style={styles.qrToken}>
                   <Text style={styles.qrTokenText} numberOfLines={1}>
-                    {generatedCode}
+                    {generatedCode || "—"}
                   </Text>
                 </View>
 
                 <View style={styles.qrFake}>
-                  <Ionicons name="qr-code-outline" size={80} color="rgba(0,0,0,0.55)" />
-                  <Text style={styles.qrFakeText}>Add real QR render later</Text>
+                  {qrValue ? (
+                    <View style={styles.qrBox}>
+                      <QRCode value={qrValue} size={160} />
+                    </View>
+                  ) : (
+                    <>
+                      <Ionicons name="qr-code-outline" size={80} color="rgba(0,0,0,0.55)" />
+                      <Text style={styles.qrFakeText}>
+                        {user ? "Tap New to generate your code" : "Sign in to generate a code"}
+                      </Text>
+                    </>
+                  )}
                 </View>
               </View>
 
@@ -308,7 +428,7 @@ export default function PersonalScreen() {
                   <Text style={styles.rewardsHint}>Earn points by redeeming offers + going on adventures.</Text>
                 </View>
 
-                <Pressable style={styles.claimBtn} onPress={() => {}}>
+                <Pressable style={styles.claimBtn} onPress={() => applyPill("qr")}>
                   <Text style={styles.claimBtnText}>Redeem</Text>
                 </Pressable>
               </View>
@@ -318,8 +438,8 @@ export default function PersonalScreen() {
               </View>
 
               <View style={styles.rewardsMetaRow}>
-                <Text style={styles.metaText}>Current: Explorer</Text>
-                <Text style={styles.metaText}>Next: VIP</Text>
+                <Text style={styles.metaText}>Current: {tier}</Text>
+                <Text style={styles.metaText}>Next: {tier === "VIP" ? "Max" : "VIP"}</Text>
               </View>
             </View>
           )}
@@ -396,6 +516,11 @@ export default function PersonalScreen() {
           <SectionHeader title="Recent Adventures" open={adventuresOpen} onPress={() => setAdventuresOpen((s) => !s)} />
           {adventuresOpen && (
             <View style={styles.listWrap}>
+              {user && filteredAdventures.length === 0 && (
+                <Text style={{ fontSize: 13, color: "#6F6F6F", fontWeight: "800", padding: 4 }}>
+                  No adventures yet — redeem an offer to start earning.
+                </Text>
+              )}
               {filteredAdventures.map((a) => (
                 <Pressable key={a.id} style={styles.rowCard} onPress={() => {}}>
                   <View style={styles.rowLeft}>
@@ -614,6 +739,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   qrFakeText: { fontSize: 11, color: "#9A9A9A", fontWeight: "800" },
+
+  qrBox: {
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+  },
 
   redeemRow: { flexDirection: "row", gap: 10, marginTop: 10 },
   redeemInput: {

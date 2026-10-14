@@ -12,12 +12,15 @@ import {
 } from "../../components/ui/SpaceUI";
 
 import { savePersona, DEFAULT_PERSONA } from "../../lib/personaStore";
+import { useAuth } from "../../lib/auth";
+import { syncPersona } from "../../lib/store";
 
 type Audience = "singles" | "couples" | "parents";
 type Vibe = "fun" | "relaxed" | "adventurous" | "spicy" | "sporty";
 
 export default function Persona() {
   const router = useRouter();
+  const { user } = useAuth();
 
   /* ---------------- AUDIENCE OPTIONS ---------------- */
 
@@ -89,6 +92,16 @@ export default function Persona() {
     try {
       await savePersona(personaPayload);
     } catch {}
+
+    // Mirror to the signed-in user's Firestore profile (local copy stays).
+    if (user) {
+      try {
+        await syncPersona(user.uid, {
+          audience: personaPayload.audience,
+          vibe: personaPayload.vibe,
+        });
+      } catch {}
+    }
 
     if (router.canGoBack()) router.back();
     else router.push("/events");

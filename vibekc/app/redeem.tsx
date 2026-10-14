@@ -1,31 +1,45 @@
 // app/redeem.tsx
-import React, { useMemo, useState } from "react";
-import { View, Text, StyleSheet, Pressable, SafeAreaView } from "react-native";
+// QR token generator — Firestore-backed so the code is verifiable
+// exactly once by any device (see lib/store.ts generateQrToken).
+import React, { useState } from "react";
+import { View, Text, StyleSheet, Pressable, SafeAreaView, Alert } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import QRCode from "react-native-qrcode-svg";
 import { useRouter } from "expo-router";
 
-import { createQrToken, QrTokenRecord, clearAllTokens } from "../lib/qrTokens";
+import { useAuth } from "../lib/auth";
+import { generateQrToken } from "../lib/store";
+
+type TokenRecord = {
+  token: string;
+  qrValue: string;
+  createdAtISO: string;
+};
 
 export default function RedeemScreen() {
   const router = useRouter();
-  const [record, setRecord] = useState<QrTokenRecord | null>(null);
-
-  const qrValue = useMemo(() => {
-    if (!record) return "";
-    // Payload format (simple + demo-friendly):
-    // vibekc://redeem?token=OAB-XXXX
-    return `vibekc://redeem?token=${encodeURIComponent(record.token)}`;
-  }, [record]);
+  const { user } = useAuth();
+  const [record, setRecord] = useState<TokenRecord | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function onGenerate() {
-    const r = await createQrToken({
-      // optional: attach metadata later
-      offerId: "first-time-credit",
-      venueId: "demo-venue",
-      valueCents: 1000,
-    });
-    setRecord(r);
+    if (!user) {
+      Alert.alert("Sign in required", "Sign in to generate a verifiable QR token.", [
+        { text: "Sign in", onPress: () => router.push("/(auth)/login") },
+        { text: "Cancel", style: "cancel" },
+      ]);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { token, qrValue } = await generateQrToken("bownd-reward");
+      setRecord({ token, qrValue, createdAtISO: new Date().toISOString() });
+    } catch (e: any) {
+      Alert.alert("Could not generate token", e?.message ?? "Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -45,7 +59,7 @@ export default function RedeemScreen() {
           {record ? (
             <>
               <View style={styles.qrBox}>
-                <QRCode value={qrValue} size={220} />
+                <QRCode value={record.qrValue} size={220} />
               </View>
 
               <Text style={styles.label}>Token</Text>
@@ -75,16 +89,6 @@ export default function RedeemScreen() {
                 onPress={() => router.push("/scan")}
               >
                 <Text style={[styles.btnText, styles.btnGhostText]}>Open Scanner</Text>
-              </Pressable>
-
-              <Pressable
-                style={[styles.btn, styles.btnDanger]}
-                onPress={async () => {
-                  await clearAllTokens();
-                  setRecord(null);
-                }}
-              >
-                <Text style={styles.btnText}>Reset Demo Tokens</Text>
               </Pressable>
             </>
           )}
@@ -141,12 +145,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.25)",
   },
   btnGhostText: { color: "white" },
-
-  btnDanger: {
-    backgroundColor: "rgba(255, 80, 80, 0.25)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 80, 80, 0.35)",
-  },
 
   back: { marginTop: 14, alignSelf: "center", padding: 10 },
   backText: { color: "rgba(255,255,255,0.8)" },

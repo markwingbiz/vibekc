@@ -1,5 +1,5 @@
 // app/(tabs)/index.tsx
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import { useRouter } from "expo-router";
 
 import { EVENTS, EventItem } from "../../data/events";
 import { VENUES } from "../../data/venues";
+import { fetchEvents } from "../../lib/store";
 
 type TabKey = "home" | "events" | "personal";
 
@@ -54,27 +55,39 @@ export default function Home() {
   const [q, setQ] = useState("");
   const [activeTab, setActiveTab] = useState<TabKey>("home");
 
+  // Events come from Firestore when configured, else the bundled data.
+  const [events, setEvents] = useState<EventItem[]>(EVENTS);
+  useEffect(() => {
+    let alive = true;
+    fetchEvents().then((rows) => {
+      if (alive) setEvents(rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // ✅ Spotlight events list for horizontal scroll
   const spotlightEvents = useMemo(
-    () => EVENTS.filter((e) => e.category === "spotlight"),
-    []
+    () => events.filter((e) => e.category === "spotlight"),
+    [events]
   );
 
   // keep your single "featured" for the header row text (unchanged UI)
-  const featured = useMemo(() => pickFeatured(EVENTS), []);
+  const featured = useMemo(() => pickFeatured(events), [events]);
 
   const topVenues = useMemo(() => (VENUES as any[]).slice(0, 3), []);
 
   // all featured events for the vertical menu
   const featuredEvents = useMemo(
-    () => EVENTS.filter((e) => e.category === "featured"),
-    []
+    () => events.filter((e) => e.category === "featured"),
+    [events]
   );
 
   // Use the first spotlight for the big title formatting (same look)
   const spotlightForTitle = useMemo(
-    () => spotlightEvents[0] ?? pickSpotlight(EVENTS),
-    [spotlightEvents]
+    () => spotlightEvents[0] ?? pickSpotlight(events),
+    [spotlightEvents, events]
   );
 
   const spotlightVenue = useMemo(

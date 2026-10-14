@@ -1,19 +1,47 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Pressable } from "react-native";
+import { View, Text, StyleSheet, Pressable, ActivityIndicator } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
 
+import { useAuth } from "../lib/auth";
+import { redeemCode, type RedeemResult } from "../lib/store";
+
 export default function ScanScreen() {
   const router = useRouter();
+  const { user, refreshProfile } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
   const [scannedValue, setScannedValue] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [result, setResult] = useState<RedeemResult | null>(null);
 
   useEffect(() => {
     if (permission && !permission.granted) {
       requestPermission();
     }
   }, [permission]);
+
+  async function onScanned(data: string) {
+    if (scanned) return;
+    setScanned(true);
+    setScannedValue(data);
+    setVerifying(true);
+    try {
+      const res = await redeemCode(data, user?.uid ?? null);
+      setResult(res);
+      if (res.ok) await refreshProfile();
+    } catch {
+      setResult({ ok: false, reason: "UNKNOWN" });
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  function reset() {
+    setScanned(false);
+    setScannedValue(null);
+    setResult(null);
+  }
 
   if (!permission) {
     return (
@@ -49,8 +77,7 @@ export default function ScanScreen() {
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         onBarcodeScanned={(result) => {
           if (scanned) return;
-          setScanned(true);
-          setScannedValue(result.data);
+          onScanned(result.data);
         }}
       />
 
@@ -68,13 +95,29 @@ export default function ScanScreen() {
               {scannedValue}
             </Text>
 
+            {verifying ? (
+              <View style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <ActivityIndicator color="white" />
+                <Text style={styles.resultValue}>Verifying…</Text>
+              </View>
+            ) : result ? (
+              <Text style={styles.resultValue}>
+                {result.ok
+                  ? `✓ Redeemed!${result.pointsAwarded > 0 ? ` +${result.pointsAwarded} pts` : ""}`
+                  : result.reason === "ALREADY_REDEEMED"
+                    ? "This code was already redeemed."
+                    : result.reason === "EXPIRED"
+                      ? "This code has expired."
+                      : result.reason === "BACKEND_UNCONFIGURED"
+                        ? "Backend is not configured yet."
+                        : "Code not found."}
+              </Text>
+            ) : null}
+
             <View style={styles.row}>
               <Pressable
                 style={[styles.smallBtn, styles.primary]}
-                onPress={() => {
-                  setScanned(false);
-                  setScannedValue(null);
-                }}
+                onPress={reset}
               >
                 <Text style={styles.smallBtnText}>Scan Again</Text>
               </Pressable>

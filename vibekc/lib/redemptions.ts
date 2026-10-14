@@ -1,5 +1,5 @@
 // app/lib/redemptions.ts
-import { db } from "./firebase";
+import { requireDb } from "./firebase";
 import {
   doc,
   serverTimestamp,
@@ -28,6 +28,7 @@ export function makeToken() {
 }
 
 export async function createRedemption(experienceId: string, ttlMinutes = 10) {
+  const db = requireDb();
   const token = makeToken();
   const createdAt = now();
   const expiresAt = createdAt + ttlMinutes * 60 * 1000;
@@ -49,6 +50,7 @@ export async function createRedemption(experienceId: string, ttlMinutes = 10) {
 }
 
 export async function validateAndRedeem(token: string, deviceId: string) {
+  const db = requireDb();
   const ref = doc(db, "redemptions", token);
   const snap = await getDoc(ref);
 
