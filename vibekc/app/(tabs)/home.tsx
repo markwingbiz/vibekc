@@ -1,14 +1,19 @@
-// app/(tabs)/index.tsx
+// app/(tabs)/home.tsx
+// Bownd Home — premium dashboard (owner-designated mockup: Space bownd-premium-dashboard).
+// Home screen ONLY was changed (Forge job cdcfb7a4, owner command 2026-12-14).
+// Data wiring is unchanged: events come from fetchEvents() (Firestore when
+// configured, else the bundled data) — the existing published pool, never
+// mockup sample listings. Feed canon: Home identical for everyone; only
+// Tailored For You and Your Night (saved) are per-person.
 import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
+  Image,
   ImageBackground,
   SafeAreaView,
-  TextInput,
   Pressable,
-  FlatList,
   StatusBar,
   Platform,
   ScrollView,
@@ -21,510 +26,603 @@ import { EVENTS, EventItem } from "../../data/events";
 import { VENUES } from "../../data/venues";
 import { fetchEvents } from "../../lib/store";
 
-type TabKey = "home" | "events" | "personal";
+// ---- Locked premium identity (mockup theme.css) ----
+const C = {
+  bg: "#0F0A1F",
+  bgDeep: "#0A0616",
+  surface: "#181029",
+  surfaceRaised: "#1E1538",
+  text: "#F5F0E6",
+  dim: "#A79FC4",
+  dimStrong: "#7E76A3",
+  border: "rgba(231,207,154,0.16)",
+  borderSoft: "rgba(231,207,154,0.09)",
+  gold: "#D8B56B",
+  goldBright: "#E7CF9A",
+  onAccent: "#2A1E05",
+};
+const GRAD: [string, string, string] = ["#3D7BFF", "#7A3DFF", "#A93DFF"];
+const SERIF = Platform.select({ ios: "Georgia", android: "serif", default: "Georgia" });
 
-function pickSpotlight(events: EventItem[]) {
-  return events.find((e) => e.category === "spotlight") ?? events[0];
+// NOTE: the mockup's 5 owned photos (union-station-night, rooftop-party,
+// karaoke, comedy-club, run-club) live in the mockup Space's source, not in
+// this repo — they were not copied in this run. Heroes use the app's existing
+// home-bg.jpg and category cards use icon zones until the photos are added to
+// the repo as a separate asset step (see delivery proof, visual gaps).
+const IMG = {
+  union: require("../../assets/backgrounds/home-bg.jpg"),
+  pin: require("../../assets/logo-pin.png"),
+};
+
+// ---- Category set (filed, verbatim) ----
+type CatDef = {
+  key: string;
+  name: string;
+  cadence: string;
+  icon: string;
+  photo?: any;
+  keywords: string[];
+  seasonalNote?: string;
+};
+const CATEGORIES: CatDef[] = [
+  { key: "trivia", name: "Trivia", cadence: "Every weeknight", icon: "bulb-outline", keywords: ["trivia", "quiz"] },
+  { key: "karaoke", name: "Karaoke", cadence: "Nightly", icon: "mic-outline", keywords: ["karaoke"] },
+  { key: "comedy", name: "Comedy", cadence: "Nightly", icon: "happy-outline", keywords: ["comedy", "mic madness", "improv", "stand-up", "standup"] },
+  { key: "run", name: "Run Clubs", cadence: "Mornings & evenings", icon: "footsteps-outline", keywords: ["run", "5k", "jog"] },
+  { key: "dance", name: "Dance", cadence: "Nightly", icon: "musical-notes-outline", keywords: ["dance", "dj", "salsa", "bachata", "two-step", "disco"] },
+  { key: "bingo", name: "Music Bingo", cadence: "Every weeknight", icon: "disc-outline", keywords: ["bingo"] },
+  { key: "music", name: "Live Music", cadence: "Nightly", icon: "musical-note-outline", keywords: ["jazz", "live", "music", "band", "trio", "revue", "concert"] },
+  { key: "watch", name: "Watch Parties", cadence: "Game days", icon: "tv-outline", keywords: ["watch", "football", "chiefs", "game"] },
+  { key: "food", name: "Food & Drink", cadence: "Daily", icon: "restaurant-outline", keywords: ["food", "taco", "wine", "tasting", "brunch", "market", "cocktail", "dinner", "dessert", "stroll"] },
+  { key: "seasonal", name: "Holiday Pop-Ups", cadence: "Seasonal slot · Nov – Jan", icon: "sparkles-outline", keywords: ["holiday", "winter", "christmas", "krampus", "pop-up", "popup"], seasonalNote: "Next: Spring Markets & Gardens in February" },
+];
+
+function catOf(e: EventItem): CatDef | null {
+  const hay = (e.title + " " + (e.vibeTags || []).join(" ")).toLowerCase();
+  return CATEGORIES.find((c) => c.keywords.some((k) => hay.includes(k))) ?? null;
 }
-function pickFeatured(events: EventItem[]) {
-  return events.find((e) => e.category === "featured") ?? events[1] ?? events[0];
-}
-function getVenueNameFromEvent(e: EventItem) {
-  const v = (VENUES as any[]).find(
-    (x: any) => x.id === (e as any).venueId || x.name === (e as any).venueId
-  );
-  return v?.name ?? "Venue";
+function matchesCat(e: EventItem, key: string | null) {
+  if (!key) return true;
+  const c = catOf(e);
+  return c?.key === key;
 }
 
-function titleToTwoLines(title: string) {
-  // Helps mimic the mock’s bigger “headline” look without overflowing.
-  const parts = title.split(":");
-  if (parts.length >= 2) {
-    const left = parts[0].trim() + ":";
-    const right = parts.slice(1).join(":").trim();
-    return { line1: left, line2: right };
-  }
-  const words = title.split(" ");
-  if (words.length <= 3) return { line1: title, line2: "" };
-  const mid = Math.ceil(words.length / 2);
-  return { line1: words.slice(0, mid).join(" "), line2: words.slice(mid).join(" ") };
+function venueName(e: EventItem) {
+  const v = (VENUES as any[]).find((x: any) => x.id === (e as any).venueId || x.name === (e as any).venueId);
+  return v?.name ?? (e as any).venueId ?? "Venue";
 }
+function startOf(e: EventItem) {
+  return new Date(e.startISO);
+}
+function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+function fmtTime(d: Date) {
+  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+function fmtDay(d: Date) {
+  const now = new Date();
+  const tom = new Date(now); tom.setDate(now.getDate() + 1);
+  if (sameDay(d, now)) return "Tonight";
+  if (sameDay(d, tom)) return "Tomorrow";
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+function spotlightImage(e: EventItem) {
+  const c = catOf(e);
+  if (c?.photo) return c.photo;
+  return IMG.union;
+}
+
+type TierKey = "free" | "plus" | "vip";
+const TIERS: Record<TierKey, { label: string; price: string; blurb: string }> = {
+  free: { label: "Free", price: "$0", blurb: "The full feed — every event, every category, identical for everyone." },
+  plus: { label: "Plus", price: "$7.99/mo", blurb: "Everything in Free, plus one free perk at each partner, every quarter." },
+  vip: { label: "VIP", price: "$19.99/mo", blurb: "Everything in Plus — the partner perk program, every quarter." },
+};
 
 export default function Home() {
   const router = useRouter();
-  const [q, setQ] = useState("");
-  const [activeTab, setActiveTab] = useState<TabKey>("home");
-
-  // Events come from Firestore when configured, else the bundled data.
   const [events, setEvents] = useState<EventItem[]>(EVENTS);
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+  const [catFilter, setCatFilter] = useState<string | null>(null);
+  const [spotIdx, setSpotIdx] = useState(0);
+  const [showTomorrow, setShowTomorrow] = useState(false);
+  const [tier, setTier] = useState<TierKey>("plus");
+  const [perkClaimed, setPerkClaimed] = useState(false);
+
   useEffect(() => {
     let alive = true;
     fetchEvents().then((rows) => {
-      if (alive) setEvents(rows);
+      if (alive && rows && rows.length) setEvents(rows);
     });
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; };
   }, []);
 
-  // ✅ Spotlight events list for horizontal scroll
-  const spotlightEvents = useMemo(
-    () => events.filter((e) => e.category === "spotlight"),
+  const sorted = useMemo(
+    () => [...events].sort((a, b) => startOf(a).getTime() - startOf(b).getTime()),
     [events]
   );
+  const now = new Date();
+  const tomorrowDate = new Date(now); tomorrowDate.setDate(now.getDate() + 1);
 
-  // keep your single "featured" for the header row text (unchanged UI)
-  const featured = useMemo(() => pickFeatured(events), [events]);
-
-  const topVenues = useMemo(() => (VENUES as any[]).slice(0, 3), []);
-
-  // all featured events for the vertical menu
-  const featuredEvents = useMemo(
-    () => events.filter((e) => e.category === "featured"),
-    [events]
+  const tonight = useMemo(() => {
+    const t = sorted.filter((e) => sameDay(startOf(e), now) && matchesCat(e, catFilter));
+    return t.length ? t : sorted.filter((e) => matchesCat(e, catFilter)).slice(0, 11);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, catFilter]);
+  const tomorrow = useMemo(
+    () => sorted.filter((e) => sameDay(startOf(e), tomorrowDate) && matchesCat(e, catFilter)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sorted, catFilter]
   );
 
-  // Use the first spotlight for the big title formatting (same look)
-  const spotlightForTitle = useMemo(
-    () => spotlightEvents[0] ?? pickSpotlight(events),
-    [spotlightEvents, events]
-  );
+  const hero = useMemo(() => {
+    return (
+      sorted.find((e) => /new year/i.test(e.title)) ??
+      sorted.find((e) => venueName(e) === "Union Station") ??
+      sorted.find((e) => e.category === "featured") ??
+      sorted[0]
+    );
+  }, [sorted]);
 
-  const spotlightVenue = useMemo(
-    () => getVenueNameFromEvent(spotlightForTitle),
-    [spotlightForTitle]
-  );
+  const spotlights = useMemo(() => {
+    const s = sorted.filter((e) => e.category === "spotlight" && matchesCat(e, catFilter));
+    return s.length ? s : sorted.filter((e) => matchesCat(e, catFilter)).slice(0, 3);
+  }, [sorted, catFilter]);
+  const spot = spotlights[Math.min(spotIdx, Math.max(spotlights.length - 1, 0))];
 
-  const featuredVenue = useMemo(() => getVenueNameFromEvent(featured), [featured]);
+  const featuredList = useMemo(() => {
+    const f = sorted.filter((e) => e.category === "featured" && matchesCat(e, catFilter));
+    return (f.length ? f : sorted.filter((e) => matchesCat(e, catFilter))).slice(0, 5);
+  }, [sorted, catFilter]);
 
-  const spotTitle = useMemo(
-    () => titleToTwoLines(spotlightForTitle.title),
-    [spotlightForTitle.title]
-  );
+  const weekend = useMemo(() => {
+    // Coming Fri–Sun window; fall back to the next three event days.
+    const d = new Date(now);
+    const dow = d.getDay();
+    const toFri = (5 - dow + 7) % 7;
+    const fri = new Date(d); fri.setDate(d.getDate() + toFri); fri.setHours(0, 0, 0, 0);
+    const sun = new Date(fri); sun.setDate(fri.getDate() + 2); sun.setHours(23, 59, 59, 999);
+    let inWin = sorted.filter((e) => { const t = startOf(e); return t >= fri && t <= sun && matchesCat(e, catFilter); });
+    if (!inWin.length) inWin = sorted.filter((e) => matchesCat(e, catFilter)).slice(0, 9);
+    const groups = new Map<string, { label: string; items: EventItem[] }>();
+    for (const e of inWin) {
+      const sd = startOf(e);
+      const k = sd.toDateString();
+      if (!groups.has(k)) groups.set(k, { label: sd.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), items: [] });
+      groups.get(k)!.items.push(e);
+    }
+    return { groups: [...groups.values()], count: inWin.length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, catFilter]);
 
-  function go(tab: TabKey) {
-    setActiveTab(tab);
-    router.replace(`/(tabs)/${tab}`);
+  const savedEvents = useMemo(() => sorted.filter((e) => saved.has(e.id)), [sorted, saved]);
+  const tailored = useMemo(() => {
+    const unsaved = sorted.filter((e) => !saved.has(e.id));
+    if (!savedEvents.length) return unsaved.slice(0, 3);
+    const cats = new Set(savedEvents.map((e) => catOf(e)?.key).filter(Boolean));
+    const pref = unsaved.filter((e) => cats.has(catOf(e)?.key));
+    return (pref.length ? [...pref, ...unsaved.filter((e) => !pref.includes(e))] : unsaved).slice(0, 3);
+  }, [sorted, saved, savedEvents]);
+
+  function toggleSave(id: string) {
+    setSaved((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  const dateLine = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+
+  function EventRow({ e, showDay }: { e: EventItem; showDay?: boolean }) {
+    const isSaved = saved.has(e.id);
+    const d = startOf(e);
+    return (
+      <View style={styles.row}>
+        <View style={styles.rowLeft}>
+          <Text style={styles.rowTime}>{fmtTime(d)}</Text>
+          <Text style={styles.rowPrice}>{e.priceLabel}</Text>
+          {showDay ? <Text style={styles.rowDay}>{fmtDay(d)}</Text> : null}
+        </View>
+        <Pressable style={styles.rowMid} onPress={() => router.replace("/(tabs)/events")}>
+          <Text numberOfLines={1} style={styles.rowTitle}>{e.title}</Text>
+          <Text numberOfLines={1} style={styles.rowSub}>{venueName(e)}</Text>
+        </Pressable>
+        <Pressable onPress={() => toggleSave(e.id)} hitSlop={8}>
+          {isSaved ? (
+            <LinearGradient colors={GRAD} style={styles.bookmarkOn}>
+              <Ionicons name="bookmark" size={16} color="#FFFFFF" />
+            </LinearGradient>
+          ) : (
+            <View style={styles.bookmarkOff}>
+              <Ionicons name="bookmark-outline" size={16} color={C.dim} />
+            </View>
+          )}
+        </Pressable>
+      </View>
+    );
   }
 
   return (
-    <ImageBackground
-      source={require("../../assets/backgrounds/home-bg.jpg")}
-      resizeMode="cover"
-      style={styles.bg}
-    >
-      <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
-
-      {/* Dark vignette like the mock */}
-      <LinearGradient
-        colors={[
-          "rgba(0,0,0,0.55)",
-          "rgba(0,0,0,0.35)",
-          "rgba(0,0,0,0.55)",
-        ]}
-        style={StyleSheet.absoluteFill}
-      />
-
+    <View style={styles.bg}>
+      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
       <SafeAreaView style={styles.safe}>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Search */}
-          <View style={styles.searchWrap}>
-            <Ionicons name="search" size={18} color="rgba(255,255,255,0.75)" />
-            <TextInput
-              value={q}
-              onChangeText={setQ}
-              placeholder="Explore"
-              placeholderTextColor="rgba(255,255,255,0.55)"
-              style={styles.searchInput}
-              returnKeyType="search"
-            />
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+          {/* Header */}
+          <View style={styles.brandRow}>
+            <LinearGradient colors={GRAD} style={styles.logoTile}>
+              <Image source={IMG.pin} style={styles.logoPin} resizeMode="contain" />
+            </LinearGradient>
+            <Text style={styles.wordmark}>Bownd</Text>
+            <View style={{ flex: 1 }} />
+            <View style={styles.premiumPill}>
+              <Text style={styles.premiumPillText}>Premium</Text>
+            </View>
+          </View>
+          <Text style={styles.h1}>{greeting}</Text>
+          <View style={styles.subline}>
+            <Text style={styles.subText}>{dateLine} · Kansas City</Text>
+            <View style={styles.gradDot} />
+            <Text style={styles.subStrong}>{events.length} events live now</Text>
+            <Text style={styles.subText}>9 standing categories + the seasonal slot, always on</Text>
           </View>
 
-          {/* Top tabs pill group */}
-          <View style={styles.tabsPill}>
-            {(["home", "events", "personal"] as TabKey[]).map((t) => {
-              const active = activeTab === t;
-              return (
-                <Pressable
-                  key={t}
-                  onPress={() => go(t)}
-                  style={[styles.tabBtn, active && styles.tabBtnActive]}
-                >
-                  <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                    {t.charAt(0).toUpperCase() + t.slice(1)}
-                  </Text>
+          {/* Featured hero */}
+          {hero ? (
+            <ImageBackground source={IMG.union} style={styles.hero} imageStyle={styles.heroImg}>
+              <LinearGradient colors={["rgba(10,6,22,0.05)", "rgba(10,6,22,0.55)", "rgba(10,6,22,0.96)"]} locations={[0.25, 0.55, 1]} style={StyleSheet.absoluteFill} />
+              <View style={styles.heroBody}>
+                <Text style={styles.eyebrow}>Featured{hero.category === "featured" ? "" : ""}</Text>
+                <Text style={styles.heroTitle}>{hero.title}</Text>
+                <View style={styles.metaRow}>
+                  <Ionicons name="location" size={14} color={C.gold} />
+                  <Text style={styles.metaText}>{venueName(hero)} · {fmtDay(startOf(hero))} · {fmtTime(startOf(hero))} · {hero.priceLabel}</Text>
+                </View>
+                <Pressable onPress={() => toggleSave(hero.id)} style={[styles.savePill, saved.has(hero.id) && { backgroundColor: "transparent" }]}>
+                  {saved.has(hero.id) ? (
+                    <LinearGradient colors={GRAD} style={styles.savePillGrad}>
+                      <Text style={styles.savePillTextOn}>Saved to your night</Text>
+                    </LinearGradient>
+                  ) : (
+                    <Text style={styles.savePillText}>Save the date</Text>
+                  )}
                 </Pressable>
-              );
-            })}
+              </View>
+            </ImageBackground>
+          ) : null}
+
+          {/* Tonight in KC */}
+          <View style={styles.panel}>
+            <View style={styles.panelHead}>
+              <Text style={styles.panelTitle}>Tonight in KC</Text>
+              <Text style={styles.panelRight}>{tonight.length} events{catFilter ? ` · ${CATEGORIES.find((c) => c.key === catFilter)?.name}` : ""}</Text>
+            </View>
+            {catFilter ? (
+              <Pressable onPress={() => setCatFilter(null)} style={styles.clearPill}>
+                <Text style={styles.clearPillText}>Clear {CATEGORIES.find((c) => c.key === catFilter)?.name} filter</Text>
+              </Pressable>
+            ) : null}
+            {tonight.map((e, i) => (
+              <View key={e.id} style={i > 0 ? styles.rowDivider : undefined}>
+                <EventRow e={e} />
+              </View>
+            ))}
+            {tomorrow.length ? (
+              <>
+                <Pressable onPress={() => setShowTomorrow((v) => !v)} style={styles.tomorrowBtn}>
+                  <Ionicons name="calendar-outline" size={16} color={C.goldBright} />
+                  <Text style={styles.tomorrowText}>Tomorrow — {tomorrow.length} more</Text>
+                  <Ionicons name={showTomorrow ? "chevron-up" : "chevron-down"} size={16} color={C.goldBright} />
+                </Pressable>
+                {showTomorrow ? tomorrow.map((e, i) => (
+                  <View key={e.id} style={i > 0 ? styles.rowDivider : undefined}>
+                    <EventRow e={e} />
+                  </View>
+                )) : null}
+              </>
+            ) : null}
           </View>
 
-          {/* Spotlight list (vertical stack, like the mock) */}
-          <View style={styles.spotlightListWrap}>
-            {(spotlightEvents.length ? spotlightEvents : [spotlightForTitle]).map((item) => {
-              const venue = getVenueNameFromEvent(item);
-              const t = titleToTwoLines(item.title);
-
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => router.replace("/(tabs)/events")}
-                  style={[styles.cardOuter, styles.spotlightCardOuter]}
-                >
-                    <ImageBackground
-                      source={require("../../assets/backgrounds/home-bg.jpg")}
-                      resizeMode="cover"
-                      style={styles.heroCard}
-                      imageStyle={styles.heroImageStyle}
-                    >
-                      <LinearGradient
-                        colors={["rgba(0,0,0,0.10)", "rgba(0,0,0,0.65)"]}
-                        style={StyleSheet.absoluteFill}
-                      />
-
-                      <View style={styles.heroTextWrap}>
-                        <Text style={styles.heroTitle}>
-                          {t.line1}
-                          {!!t.line2 ? "\n" : ""}
-                          {!!t.line2 ? t.line2 : ""}
-                        </Text>
-
-                        <Text numberOfLines={1} style={styles.heroSub}>
-                          {venue} - Spotlight
-                        </Text>
-
-                        <View style={styles.heroMetaRow}>
-                          <Text style={styles.heroStar}>★</Text>
-                          <Text style={styles.heroMeta}>Tonight</Text>
-                        </View>
-                      </View>
-                    </ImageBackground>
+          {/* Spotlight */}
+          {spot ? (
+            <ImageBackground source={spotlightImage(spot)} style={styles.spotHero} imageStyle={styles.heroImg}>
+              <LinearGradient colors={["rgba(10,6,22,0.05)", "rgba(10,6,22,0.55)", "rgba(10,6,22,0.96)"]} locations={[0.25, 0.55, 1]} style={StyleSheet.absoluteFill} />
+              <View style={styles.spotTop}>
+                <Text style={styles.eyebrow}>Spotlight{catOf(spot) ? ` · ${catOf(spot)!.name}` : ""}</Text>
+                <View style={styles.spotNav}>
+                  <Pressable style={styles.navBtn} onPress={() => setSpotIdx((spotIdx - 1 + spotlights.length) % spotlights.length)}>
+                    <Ionicons name="chevron-back" size={18} color={C.text} />
                   </Pressable>
-                );
-            })}
+                  <Pressable style={styles.navBtn} onPress={() => setSpotIdx((spotIdx + 1) % spotlights.length)}>
+                    <Ionicons name="chevron-forward" size={18} color={C.text} />
+                  </Pressable>
+                </View>
+              </View>
+              <View style={styles.heroBody}>
+                <Text style={styles.spotTitle}>{spot.title}</Text>
+                <View style={styles.metaRow}>
+                  <Ionicons name="location" size={14} color={C.gold} />
+                  <Text style={styles.metaText}>{venueName(spot)} · {fmtDay(startOf(spot))} · {fmtTime(startOf(spot))} · {spot.priceLabel}</Text>
+                </View>
+                <View style={styles.spotBottom}>
+                  <Pressable onPress={() => toggleSave(spot.id)} style={styles.savePill}>
+                    <Text style={styles.savePillText}>{saved.has(spot.id) ? "Saved to your night" : "Save the date"}</Text>
+                  </Pressable>
+                  <View style={styles.dots}>
+                    {spotlights.map((s, i) => (
+                      <Pressable key={s.id} onPress={() => setSpotIdx(i)}>
+                        <View style={[styles.dot, i === Math.min(spotIdx, spotlights.length - 1) ? styles.dotOn : styles.dotOff]} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              </View>
+            </ImageBackground>
+          ) : null}
+
+          {/* Featured */}
+          <View style={styles.panel}>
+            <View style={styles.panelHead}>
+              <Text style={styles.panelTitle}>Featured</Text>
+              <Text style={styles.panelRight}>Editor's picks</Text>
+            </View>
+            {featuredList.map((e, i) => (
+              <View key={e.id} style={i > 0 ? styles.rowDivider : undefined}>
+                <EventRow e={e} showDay />
+              </View>
+            ))}
           </View>
 
-          {/* Top Venues */}
-          <Text style={styles.sectionLabel}>Top Venues:</Text>
-
-          <FlatList
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            data={topVenues}
-            keyExtractor={(v, i) => String((v as any)?.id ?? (v as any)?.name ?? i)}
-            contentContainerStyle={styles.venuesRow}
-            renderItem={({ item, index }) => {
-              const name = (item as any)?.name ?? "Venue";
-              const icon =
-                index === 0 ? "wine-outline" : index === 1 ? "triangle-outline" : "business-outline";
-
+          {/* Always on */}
+          <Text style={styles.sectionTitle}>Always on</Text>
+          <Text style={styles.sectionSub}>Nine standing categories plus one seasonal slot that rotates instead of emptying — every slot has something tonight.</Text>
+          <View style={styles.catGrid}>
+            {CATEGORIES.map((c) => {
+              const matched = sorted.filter((e) => catOf(e)?.key === c.key);
+              const tonightCount = matched.filter((e) => sameDay(startOf(e), now)).length;
+              const next = matched[0];
+              const active = catFilter === c.key;
               return (
-                <Pressable onPress={() => router.replace("/(tabs)/events")} style={styles.venueItem}>
-                  <LinearGradient
-                    colors={
-                      index === 0
-                        ? ["rgba(60,120,255,0.50)", "rgba(40,60,130,0.45)"]
-                        : index === 1
-                        ? ["rgba(80,220,210,0.40)", "rgba(50,120,140,0.40)"]
-                        : ["rgba(170,120,255,0.45)", "rgba(90,60,170,0.40)"]
-                    }
-                    style={styles.venueOrb}
-                  >
-                    <Ionicons name={icon as any} size={22} color="rgba(255,255,255,0.90)" />
-                  </LinearGradient>
-
-                  <Text numberOfLines={1} style={styles.venueName}>
-                    {name}
-                  </Text>
+                <Pressable key={c.key} onPress={() => setCatFilter(active ? null : c.key)} style={[styles.catCard, active && styles.catCardActive]}>
+                  {c.photo ? (
+                    <ImageBackground source={c.photo} style={styles.catPhoto} imageStyle={styles.catPhotoImg}>
+                      <LinearGradient colors={["rgba(10,6,22,0)", "rgba(10,6,22,0.85)"]} style={StyleSheet.absoluteFill} />
+                      <Text style={styles.catCadencePhoto}>{c.cadence.toUpperCase()}</Text>
+                    </ImageBackground>
+                  ) : (
+                    <View style={styles.catIconZone}>
+                      <Ionicons name={c.icon as any} size={30} color={C.gold} />
+                      <Text style={styles.catCadenceIcon}>{c.cadence.toUpperCase()}</Text>
+                    </View>
+                  )}
+                  <View style={styles.catBody}>
+                    <View style={styles.catNameRow}>
+                      <Text style={styles.catName}>{c.name}</Text>
+                      <Text style={styles.catCount}>{tonightCount}</Text>
+                    </View>
+                    <Text style={styles.catCountSub}>tonight · {matched.length} this week</Text>
+                    {next ? <Text numberOfLines={1} style={styles.catNext}>Next: {next.title} · {fmtTime(startOf(next))}</Text> : <Text style={styles.catNext}>Next: —</Text>}
+                    {c.seasonalNote ? <Text style={styles.catSeasonal}>{c.seasonalNote}</Text> : null}
+                  </View>
                 </Pressable>
               );
-            }}
-          />
+            })}
+            <Pressable onPress={() => setCatFilter(null)} style={styles.allCard}>
+              <LinearGradient colors={GRAD} style={styles.allCardGrad}>
+                <Text style={styles.allEyebrow}>ALL OF KANSAS CITY</Text>
+                <Text style={styles.allCount}>{events.length}</Text>
+                <Text style={styles.allText}>events on the board this week — every category included</Text>
+              </LinearGradient>
+            </Pressable>
+          </View>
 
-          {/* Featured header row (UNCHANGED UI) */}
-          <Pressable onPress={() => router.replace("/(tabs)/events")} style={styles.featureHeader}>
-            <Text style={styles.featureHeaderLeft}>Featured:</Text>
-            <Text numberOfLines={1} style={styles.featureHeaderRight}>
-              {featured.title}
+          {/* Rewards */}
+          <View style={[styles.panel, { marginTop: 24 }]}>
+            <View style={styles.panelHead}>
+              <Text style={styles.panelTitle}>Rewards</Text>
+              <Text style={styles.panelRight}>Bownd Rewards</Text>
+            </View>
+            <View style={styles.tierTabs}>
+              {(Object.keys(TIERS) as TierKey[]).map((k) => (
+                <Pressable key={k} onPress={() => setTier(k)} style={[styles.tierTab, tier === k && styles.tierTabOn]}>
+                  <Text style={[styles.tierTabText, tier === k && styles.tierTabTextOn]}>{TIERS[k].label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.priceRow}>
+              <Text style={styles.priceBig}>{TIERS[tier].price}</Text>
+              <Text style={styles.priceLabel}>{TIERS[tier].label.toUpperCase()} TIER</Text>
+            </View>
+            <Text style={styles.tierBlurb}>{TIERS[tier].blurb}</Text>
+            <View style={styles.perkBox}>
+              <View style={styles.metaRow}>
+                <Ionicons name="gift-outline" size={18} color={C.gold} />
+                <Text style={styles.perkTitle}>This quarter's partner perk</Text>
+              </View>
+              <Text style={styles.perkText}>One free perk at any Bownd partner, every quarter, on paid tiers.</Text>
+              <Pressable
+                disabled={tier === "free" || perkClaimed}
+                onPress={() => setPerkClaimed(true)}
+                style={[styles.perkBtn, (tier === "free" || perkClaimed) && styles.perkBtnOff]}
+              >
+                <Text style={styles.perkBtnText}>{perkClaimed ? "Perk in your wallet" : tier === "free" ? "Included with Plus & VIP" : "Claim this quarter's perk"}</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Tailored for you */}
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>Tailored for you</Text>
+            <Text style={styles.tailoredSub}>
+              {savedEvents.length
+                ? `Because you're into ${[...new Set(savedEvents.map((e) => catOf(e)?.name).filter(Boolean))].join(", ") || "your saved picks"}.`
+                : "Popular picks for this weekend — save a few and this tunes itself to you."}
             </Text>
-            <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.65)" />
-          </Pressable>
-
-          {/* Featured vertical menu (UNCHANGED) */}
-          <View style={styles.featureMenuWrap}>
-            <FlatList
-              data={featuredEvents}
-              keyExtractor={(item) => item.id}
-              showsVerticalScrollIndicator={false}
-              scrollEnabled={true}
-              nestedScrollEnabled={true}
-              contentContainerStyle={styles.featureMenuContent}
-              renderItem={({ item }) => {
-                const venue = getVenueNameFromEvent(item);
-
-                return (
-                  <Pressable onPress={() => router.replace("/(tabs)/events")} style={styles.cardOuter}>
-                    <ImageBackground
-                      source={require("../../assets/backgrounds/home-bg.jpg")}
-                      resizeMode="cover"
-                      style={styles.featureCard}
-                      imageStyle={styles.featureImageStyle}
-                    >
-                      <LinearGradient
-                        colors={["rgba(0,0,0,0.15)", "rgba(0,0,0,0.70)"]}
-                        style={StyleSheet.absoluteFill}
-                      />
-
-                      <View style={styles.featureBottomRow}>
-                        <View style={{ flex: 1, paddingRight: 10 }}>
-                          <Text numberOfLines={1} style={styles.featureTitle}>
-                            {item.title}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.featureSub}>
-                            {venue}
-                          </Text>
-                        </View>
-
-                        <View style={styles.badge}>
-                          <Text style={styles.badgeText}>FEATURED</Text>
-                        </View>
-                      </View>
-                    </ImageBackground>
-                  </Pressable>
-                );
-              }}
-            />
+            {tailored.map((e, i) => (
+              <View key={e.id} style={i > 0 ? styles.rowDivider : undefined}>
+                <EventRow e={e} />
+              </View>
+            ))}
           </View>
 
-          {/* bottom breathing room so it “moves” like the mock */}
-          <View style={{ height: 26 }} />
+          {/* Your night */}
+          <View style={styles.panel}>
+            <View style={styles.panelHead}>
+              <Text style={styles.panelTitle}>Your night</Text>
+              <Text style={styles.panelRight}>{savedEvents.length} saved</Text>
+            </View>
+            {savedEvents.length ? (
+              savedEvents.map((e) => (
+                <View key={e.id} style={styles.savedRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={styles.rowTitle}>{e.title}</Text>
+                    <Text numberOfLines={1} style={styles.rowSub}>{venueName(e)} · {fmtDay(startOf(e))} · {fmtTime(startOf(e))}</Text>
+                  </View>
+                  <Pressable onPress={() => toggleSave(e.id)} hitSlop={8}>
+                    <LinearGradient colors={GRAD} style={styles.bookmarkOn}>
+                      <Ionicons name="bookmark" size={16} color="#FFFFFF" />
+                    </LinearGradient>
+                  </Pressable>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.emptyText}>Nothing saved yet. Tap the bookmark on any event — tonight, the weekend, the big one up top — and it lands here as your plan.</Text>
+            )}
+          </View>
+
+          {/* This weekend */}
+          <View style={[styles.panel, { marginTop: 24 }]}>
+            <View style={styles.panelHead}>
+              <Text style={styles.sectionTitleSmall}>This weekend</Text>
+              <Text style={styles.panelRight}>{weekend.count} events</Text>
+            </View>
+            {weekend.groups.map((g) => (
+              <View key={g.label} style={{ marginTop: 10 }}>
+                <Text style={styles.dayHead}>{g.label}</Text>
+                {g.items.map((e, i) => (
+                  <View key={e.id} style={i > 0 ? styles.rowDivider : undefined}>
+                    <EventRow e={e} />
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.footer}>Bownd — every event, every category, always on. Listings come from the live Bownd feed.</Text>
         </ScrollView>
       </SafeAreaView>
-    </ImageBackground>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bg: { flex: 1 },
+  bg: { flex: 1, backgroundColor: C.bg },
   safe: { flex: 1 },
+  content: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 32 },
 
-  content: {
-    paddingTop: Platform.select({ ios: 6, android: 12 }),
-    paddingHorizontal: 18,
-    paddingBottom: 28,
-  },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8 },
+  logoTile: { width: 36, height: 36, borderRadius: 12, borderWidth: 1, borderColor: C.border, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  logoPin: { width: 20, height: 20 },
+  wordmark: { fontFamily: SERIF, fontSize: 26, fontWeight: "600", letterSpacing: 0.5, color: C.text },
+  premiumPill: { borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 },
+  premiumPillText: { color: C.goldBright, fontSize: 12, fontWeight: "600" },
+  h1: { fontFamily: SERIF, fontSize: 36, lineHeight: 38, fontWeight: "600", color: C.text, marginTop: 22 },
+  subline: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8 },
+  subText: { color: C.dim, fontSize: 14 },
+  subStrong: { color: C.text, fontSize: 14, fontWeight: "700" },
+  gradDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#7A3DFF" },
 
-  // Search (dark glass)
-  searchWrap: {
-    height: 52,
-    borderRadius: 22,
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: "rgba(255,255,255,0.10)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-    marginBottom: 12,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 16,
-    color: "rgba(255,255,255,0.92)",
-  },
+  hero: { height: 340, borderRadius: 18, overflow: "hidden", marginTop: 18, justifyContent: "flex-end", borderWidth: 1, borderColor: C.border },
+  heroImg: { borderRadius: 18 },
+  heroBody: { padding: 20 },
+  eyebrow: { color: C.goldBright, fontSize: 12, fontWeight: "700", letterSpacing: 2.16, textTransform: "uppercase" },
+  heroTitle: { fontFamily: SERIF, fontSize: 30, lineHeight: 33, fontWeight: "600", color: C.text, marginTop: 8 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 },
+  metaText: { color: C.dim, fontSize: 13, flexShrink: 1 },
+  savePill: { alignSelf: "flex-start", backgroundColor: C.gold, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10, marginTop: 14, overflow: "hidden" },
+  savePillGrad: { paddingHorizontal: 20, paddingVertical: 10, margin: -20 },
+  savePillText: { color: C.onAccent, fontWeight: "700", fontSize: 14 },
+  savePillTextOn: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
 
-  // Tabs group (single pill container like the mock)
-  tabsPill: {
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.10)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-    flexDirection: "row",
-    padding: 4,
-    marginBottom: 16,
-  },
-  tabBtn: {
-    flex: 1,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tabBtnActive: {
-    backgroundColor: "rgba(255,255,255,0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-  },
-  tabText: {
-    color: "rgba(255,255,255,0.70)",
-    fontWeight: "800",
-    fontSize: 14,
-  },
-  tabTextActive: {
-    color: "rgba(255,255,255,0.95)",
-  },
+  panel: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 18, padding: 20, marginTop: 16 },
+  panelHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 6 },
+  panelTitle: { fontFamily: SERIF, fontSize: 24, fontWeight: "600", color: C.text },
+  panelRight: { color: C.dim, fontSize: 12, fontWeight: "600" },
+  clearPill: { alignSelf: "flex-start", borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, marginBottom: 8 },
+  clearPillText: { color: C.goldBright, fontSize: 12, fontWeight: "600" },
 
-  // Cards
-  cardOuter: {
-    borderRadius: 22,
-    overflow: "hidden",
-    backgroundColor: "rgba(255,255,255,0.06)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-  },
+  row: { flexDirection: "row", alignItems: "center", paddingVertical: 10, gap: 10 },
+  rowDivider: { borderTopWidth: 1, borderTopColor: C.borderSoft },
+  rowLeft: { width: 74 },
+  rowTime: { color: C.text, fontSize: 14, fontWeight: "700" },
+  rowPrice: { color: C.goldBright, fontSize: 12, fontWeight: "600", marginTop: 2 },
+  rowDay: { color: C.dim, fontSize: 11, marginTop: 2 },
+  rowMid: { flex: 1 },
+  rowTitle: { color: C.text, fontSize: 15, fontWeight: "600" },
+  rowSub: { color: C.dim, fontSize: 13, marginTop: 2 },
+  bookmarkOff: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: C.border, alignItems: "center", justifyContent: "center" },
+  bookmarkOn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 
-  // Spotlight vertical list (stacked full-width cards, like the mock)
-  spotlightListWrap: {
-    gap: 14,
-  },
-  spotlightCardOuter: {
-    width: "100%",
-  },
+  tomorrowBtn: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 },
+  tomorrowText: { color: C.goldBright, fontSize: 14, fontWeight: "700" },
 
-  heroCard: {
-    height: 190,
-    borderRadius: 22,
-    overflow: "hidden",
-    justifyContent: "flex-end",
-  },
-  heroImageStyle: {
-    borderRadius: 22,
-  },
-  heroTextWrap: {
-    padding: 16,
-  },
-  heroTitle: {
-    color: "rgba(255,255,255,0.95)",
-    fontSize: 28,
-    fontWeight: "900",
-    lineHeight: 30,
-  },
-  heroSub: {
-    marginTop: 8,
-    color: "rgba(255,255,255,0.78)",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  heroMetaRow: {
-    marginTop: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  heroStar: {
-    color: "rgba(255,215,140,0.95)",
-    fontSize: 16,
-    marginTop: -1,
-  },
-  heroMeta: {
-    color: "rgba(255,255,255,0.90)",
-    fontWeight: "900",
-    fontSize: 15,
-  },
+  spotHero: { height: 300, borderRadius: 18, overflow: "hidden", marginTop: 16, justifyContent: "space-between", borderWidth: 1, borderColor: C.border },
+  spotTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", padding: 20 },
+  spotNav: { flexDirection: "row", gap: 8 },
+  navBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(10,6,22,0.55)", alignItems: "center", justifyContent: "center" },
+  spotTitle: { fontFamily: SERIF, fontSize: 30, lineHeight: 33, fontWeight: "600", color: C.text, marginTop: 8 },
+  spotBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  dots: { flexDirection: "row", gap: 6, alignItems: "center" },
+  dot: { height: 8, borderRadius: 4 },
+  dotOn: { width: 24, backgroundColor: C.gold },
+  dotOff: { width: 8, backgroundColor: "rgba(255,255,255,0.35)" },
 
-  sectionLabel: {
-    marginTop: 16,
-    marginBottom: 10,
-    color: "rgba(255,255,255,0.88)",
-    fontSize: 18,
-    fontWeight: "900",
-  },
+  sectionTitle: { fontFamily: SERIF, fontSize: 30, fontWeight: "600", color: C.text, marginTop: 34 },
+  sectionTitleSmall: { fontFamily: SERIF, fontSize: 30, fontWeight: "600", color: C.text },
+  sectionSub: { color: C.dim, fontSize: 14, marginTop: 6, maxWidth: 520 },
+  catGrid: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 16 },
+  catCard: { width: "48%", backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 18, overflow: "hidden" },
+  catCardActive: { borderColor: C.gold, backgroundColor: C.surfaceRaised },
+  catPhoto: { height: 96, justifyContent: "flex-end", padding: 10 },
+  catPhotoImg: { borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  catCadencePhoto: { color: C.goldBright, fontSize: 11, fontWeight: "700", letterSpacing: 1 },
+  catIconZone: { height: 96, flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", padding: 14 },
+  catCadenceIcon: { color: C.dim, fontSize: 10, fontWeight: "700", letterSpacing: 1, flexShrink: 1, textAlign: "right" },
+  catBody: { padding: 14 },
+  catNameRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+  catName: { fontFamily: SERIF, fontSize: 20, fontWeight: "600", color: C.text, flexShrink: 1 },
+  catCount: { fontFamily: SERIF, fontSize: 22, fontWeight: "600", color: C.goldBright },
+  catCountSub: { color: C.dim, fontSize: 11, textAlign: "right", marginTop: 2 },
+  catNext: { color: C.dim, fontSize: 13, marginTop: 8 },
+  catSeasonal: { color: C.goldBright, fontSize: 12, marginTop: 6 },
+  allCard: { width: "48%", borderRadius: 18, overflow: "hidden", minHeight: 168 },
+  allCardGrad: { flex: 1, padding: 16, justifyContent: "center" },
+  allEyebrow: { color: "#FFFFFF", fontSize: 11, fontWeight: "700", letterSpacing: 2 },
+  allCount: { fontFamily: SERIF, fontSize: 36, fontWeight: "600", color: "#FFFFFF", marginTop: 6 },
+  allText: { color: "#FFFFFF", fontSize: 13, marginTop: 4 },
 
-  venuesRow: {
-    paddingBottom: 12,
-    gap: 18,
-  },
-  venueItem: {
-    width: 110,
-    alignItems: "center",
-  },
-  venueOrb: {
-    width: 84,
-    height: 58,
-    borderRadius: 29,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
-  },
-  venueName: {
-    marginTop: 10,
-    color: "rgba(255,255,255,0.75)",
-    fontWeight: "800",
-    fontSize: 13,
-    textAlign: "center",
-  },
+  tierTabs: { flexDirection: "row", borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4, marginTop: 10 },
+  tierTab: { flex: 1, borderRadius: 999, alignItems: "center", paddingVertical: 8 },
+  tierTabOn: { backgroundColor: C.gold },
+  tierTabText: { color: C.dim, fontSize: 14, fontWeight: "600" },
+  tierTabTextOn: { color: C.onAccent, fontWeight: "700" },
+  priceRow: { flexDirection: "row", alignItems: "baseline", gap: 10, marginTop: 16 },
+  priceBig: { fontFamily: SERIF, fontSize: 30, fontWeight: "600", color: C.text },
+  priceLabel: { color: C.dim, fontSize: 11, fontWeight: "700", letterSpacing: 1.5 },
+  tierBlurb: { color: C.dim, fontSize: 14, marginTop: 8 },
+  perkBox: { backgroundColor: C.surfaceRaised, borderWidth: 1, borderColor: C.borderSoft, borderRadius: 12, padding: 16, marginTop: 16 },
+  perkTitle: { color: C.text, fontSize: 15, fontWeight: "700" },
+  perkText: { color: C.dim, fontSize: 13, marginTop: 8 },
+  perkBtn: { alignSelf: "flex-start", backgroundColor: C.gold, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginTop: 12 },
+  perkBtnOff: { opacity: 0.45 },
+  perkBtnText: { color: C.onAccent, fontWeight: "700", fontSize: 13 },
 
-  featureHeader: {
-    marginTop: 4,
-    marginBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.10)",
-  },
-  featureHeaderLeft: {
-    color: "rgba(255,255,255,0.90)",
-    fontWeight: "900",
-    fontSize: 18,
-  },
-  featureHeaderRight: {
-    flex: 1,
-    color: "rgba(255,255,255,0.70)",
-    fontWeight: "800",
-    fontSize: 16,
-  },
-
-  // Vertical menu container
-  featureMenuWrap: {
-    height: 340,
-  },
-  featureMenuContent: {
-    gap: 12,
-    paddingBottom: 6,
-  },
-
-  featureCard: {
-    height: 155,
-    borderRadius: 22,
-    overflow: "hidden",
-    justifyContent: "flex-end",
-  },
-  featureImageStyle: {
-    borderRadius: 22,
-  },
-  featureBottomRow: {
-    padding: 14,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  featureTitle: {
-    color: "rgba(255,255,255,0.92)",
-    fontWeight: "900",
-    fontSize: 20,
-  },
-  featureSub: {
-    marginTop: 4,
-    color: "rgba(255,255,255,0.72)",
-    fontWeight: "700",
-    fontSize: 13,
-  },
-
-  badge: {
-    backgroundColor: "rgba(255,255,255,0.88)",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 14,
-  },
-  badgeText: {
-    color: "rgba(0,0,0,0.85)",
-    fontWeight: "900",
-    fontSize: 12,
-    letterSpacing: 0.4,
-  },
+  tailoredSub: { color: C.dim, fontSize: 14, marginTop: 6, marginBottom: 4 },
+  savedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10 },
+  emptyText: { color: C.dim, fontSize: 14, lineHeight: 20 },
+  dayHead: { fontFamily: SERIF, fontSize: 20, fontWeight: "600", color: C.goldBright, marginBottom: 2 },
+  footer: { color: C.dimStrong, fontSize: 12, textAlign: "center", marginTop: 34, borderTopWidth: 1, borderTopColor: C.borderSoft, paddingTop: 14 },
 });
